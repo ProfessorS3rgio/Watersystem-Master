@@ -1,0 +1,23 @@
+arduino-cli compile --fqbn esp32:esp32:esp32 Watersystem_ESP32.ino
+
+
+arduino-cli upload -p COM4 --fqbn esp32:esp32:esp32 Watersystem_ESP32.ino
+
+arduino-cli compile --upload -p COM8 --fqbn esp32:esp32:esp32 .
+arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:esp32 .
+arduino-cli compile --upload -p COM9 --fqbn esp32:esp32:esp32 .
+arduino-cli compile --upload -p COM4 --fqbn esp32:esp32:esp32 .
+arduino-cli compile --upload -p COM3 --fqbn esp32:esp32:esp32 .
+
+arduino-cli compile --upload -p COM15 --fqbn esp32:esp32:esp32 .
+
+
+arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+arduino-cli compile --upload -p COM8 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+arduino-cli compile --upload -p COM16 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+
+
+
+constexpr char BLE_SLAVE_KNOWN_MAC[] = "ac:a7:04:d7:5d:0e"; -- first device
+constexpr char BLE_SLAVE_KNOWN_MAC[] = "e0:72:a1:6e:3f:ba";
+AC:A7:04:D7:5D:0E
