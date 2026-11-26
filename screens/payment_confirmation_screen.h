@@ -24,7 +24,7 @@ void displayPaymentConfirmation() {
   if (cust == nullptr) return;
   
   // Calculate change
-  float change = paymentAmount - currentBill.total;
+  float change = paymentAmount - currentBill.balanceDue;
   if (change < 0.0f) change = 0.0f;
   
   Serial.print(F("Payment: P"));
@@ -47,9 +47,9 @@ void displayPaymentConfirmation() {
   
   tft.setTextColor(COLOR_LABEL);
   tft.setCursor(20, 90);
-  tft.print(F("Total Due: P"));
+  tft.print(F("Balance Due: P"));
   tft.setTextColor(COLOR_TEXT);
-  tft.println(currentBill.total, 2);
+  tft.println(currentBill.balanceDue, 2);
   
   tft.setTextColor(COLOR_LABEL);
   tft.setCursor(20, 120);

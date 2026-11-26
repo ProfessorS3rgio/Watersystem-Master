@@ -150,6 +150,8 @@ struct BillData {
   float subtotal;
   float deductions;
   float total;
+  float amountPaid;
+  float balanceDue;
   unsigned long usage;
   String customerType;
   String barangay;
@@ -325,6 +327,14 @@ bool saveBillToDB(Bill bill) {
           bill.reference_number.c_str(), bill.customer_id, bill.reading_id, bill.device_uid.c_str(), bill.bill_date.c_str(), bill.rate_per_m3, bill.charges, bill.penalty, bill.total_due, bill.status.c_str(), nowStr.c_str(), nowStr.c_str(), bill.customer_account_number.c_str());
   // Serial.println(sql);  // Commented out to save heap memory
   int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
+  if (rc == SQLITE_OK) {
+    sqlite3_stmt* balance = nullptr;
+    if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO bill_payment_balances (bill_id, amount_paid, balance_due) VALUES (?, 0, ?);", -1, &balance, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(balance, 1, sqlite3_last_insert_rowid(db));
+    sqlite3_bind_double(balance, 2, bill.total_due);
+    rc = sqlite3_step(balance) == SQLITE_DONE ? SQLITE_OK : SQLITE_ERROR;
+    sqlite3_finalize(balance);
+  }
   Serial.print(F("Bill save result: "));
   Serial.println(rc == SQLITE_OK ? "OK" : "FAILED");
   return rc == SQLITE_OK;
@@ -699,9 +709,11 @@ void updateExistingBill(int customerId, int readingId, float charges, float tota
   Serial.print(F(", reading "));
   Serial.println(readingId);
   String nowStr = getCurrentDateTimeString();
-  String query = "UPDATE bills SET charges = " + String(charges, 2) + ", total_due = " + String(totalDue, 2) + ", rate_per_m3 = " + String(rate, 2) + ", synced = 0, last_sync = NULL, updated_at = '" + nowStr + "' WHERE customer_id = " + String(customerId) + " AND reading_id = " + String(readingId) + ";";
+  String query = "UPDATE bills SET charges = " + String(charges, 2) + ", total_due = " + String(totalDue, 2) + ", rate_per_m3 = " + String(rate, 2) + ", synced = 0, last_sync = NULL, updated_at = '" + nowStr + "' WHERE customer_id = " + String(customerId) + " AND reading_id = " + String(readingId) + " AND bill_id IN (SELECT bill_id FROM bill_payment_balances WHERE amount_paid = 0);";
   // Serial.println(query);  // Commented out to save heap memory
   sqlite3_exec(db, query.c_str(), NULL, NULL, NULL);
+  String balanceQuery = "UPDATE bill_payment_balances SET balance_due = " + String(totalDue, 2) + " WHERE bill_id IN (SELECT bill_id FROM bills WHERE customer_id = " + String(customerId) + " AND reading_id = " + String(readingId) + ") AND amount_paid = 0;";
+  sqlite3_exec(db, balanceQuery.c_str(), NULL, NULL, NULL);
 }
 
 // ===== GENERATE BILL FOR CUSTOMER =====
@@ -793,6 +805,8 @@ bool generateBillForCustomer(String accountNo, unsigned long currentReading) {
     currentBill.subtotal = charges;
     currentBill.deductions = deductionAmount;
     currentBill.total = totalDue;
+    currentBill.amountPaid = 0.0f;
+    currentBill.balanceDue = totalDue;
     currentBill.usage = usage;
     currentBill.customerType = customerType->type_name;
     currentBill.minCharge = customerType->min_charge;
@@ -873,6 +887,8 @@ bool generateBillForCustomer(String accountNo, unsigned long currentReading) {
         currentBill.subtotal = bill.charges;
         currentBill.deductions = deductionAmount;
         currentBill.total = bill.total_due;
+        currentBill.amountPaid = 0.0f;
+        currentBill.balanceDue = bill.total_due;
         currentBill.usage = usage;
         currentBill.customerType = customerType->type_name;
         currentBill.minCharge = customerType->min_charge;
@@ -914,10 +930,11 @@ bool getBillForCustomer(String accountNo) {
       "  r.previous_reading, r.current_reading, r.usage_m3, "
       "  ct.type_name, ct.min_charge, ct.min_m3, "
       "  d.name, d.type, d.value, "
-      "  r.reading_at "
+      "  r.reading_at, COALESCE(pb.amount_paid, CASE WHEN LOWER(b.status) = 'paid' THEN b.total_due ELSE 0 END), COALESCE(pb.balance_due, CASE WHEN LOWER(b.status) = 'paid' THEN 0 ELSE b.total_due END) "
       "FROM bills b "
       "LEFT JOIN readings r ON b.reading_id = r.reading_id "
       "LEFT JOIN customers c ON b.customer_id = c.customer_id "
+      "LEFT JOIN bill_payment_balances pb ON pb.bill_id = b.bill_id "
       "LEFT JOIN customer_types ct ON c.type_id = ct.type_id "
       "LEFT JOIN deductions d ON c.deduction_id = d.deduction_id "
       "WHERE b.customer_account_number = ? "
@@ -961,6 +978,8 @@ bool getBillForCustomer(String accountNo) {
     float computedDeduction = (currentBill.subtotal + currentBill.penalty) - currentBill.total;
     currentBill.deductions = (computedDeduction > 0.0f) ? computedDeduction : 0.0f;
     currentBill.readingDateTime = (const char*)sqlite3_column_text(stmt, 16);
+    currentBill.amountPaid = sqlite3_column_double(stmt, 17);
+    currentBill.balanceDue = sqlite3_column_double(stmt, 18);
 
     sqlite3_finalize(stmt);
     return true;

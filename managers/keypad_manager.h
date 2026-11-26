@@ -471,24 +471,10 @@ void handleKeypadInput(char key) {
   else if (currentState == STATE_ACCOUNT_FOUND) {
     // Customer info displayed
     if (key == 'D') {  // Proceed to reading
-      if (currentCustomer != nullptr) {
-        bool hasReading = hasReadingThisMonth(currentCustomer->customer_id);
-        bool hasPendingPrev = hasPendingBillForCustomerPrevMonth(currentCustomer->customer_id);
-        if (!hasReading && hasPendingPrev) {
-          displayWarningScreen(F("PENDING BILL"),
-                               String("Previous month bill"),
-                               String("is still pending."),
-                               F("Press C to cancel"));
-          delay(1800);
-          displayCustomerInfo();
-          return;
-        }
-      }
-
       if (currentCustomer != nullptr && hasReadingThisMonth(currentCustomer->customer_id)) {
         bool billRetrieved = getBillForCustomer(currentCustomer->account_no);
-        if (billRetrieved && currentBill.status.equalsIgnoreCase("paid")) {
-          displayWarningScreen(F("ALREADY PAID"),
+        if (billRetrieved && (currentBill.status.equalsIgnoreCase("paid") || currentBill.amountPaid > 0.01f)) {
+          displayWarningScreen(F("BILL HAS PAYMENT"),
                                String("Void bill/payment first"),
                                String("before continuing."),
                                F("Press C to cancel"));
@@ -697,13 +683,13 @@ void handleKeypadInput(char key) {
 
       // Rule: do not accept underpayment. Overpay is allowed (we return change).
       // Use cents to avoid float comparison issues.
-      long dueCents = lroundf(currentBill.total * 100.0f);
+      long dueCents = lroundf(currentBill.balanceDue * 100.0f);
       long payCents = lroundf(paymentAmount * 100.0f);
 
       if (payCents < dueCents) {
         displayWarningScreen(F("INSUFFICIENT"),
                              String("Payment is less than") + String(" total due"),
-                             String("Total Due: P") + String(currentBill.total, 2),
+                             String("Balance Due: P") + String(currentBill.balanceDue, 2),
                              F("B-Clear  C-Cancel"));
         delay(1500);
         displayEnterPaymentScreen();
@@ -800,10 +786,10 @@ void handleKeypadInput(char key) {
   else if (currentState == STATE_PAYMENT_CONFIRMATION) {
     // Payment confirmation
     if (key == 'D') {  // Print receipt and save transaction
-      float changeAmount = paymentAmount - currentBill.total;
+      float changeAmount = paymentAmount - currentBill.balanceDue;
       if (changeAmount < 0.0f) changeAmount = 0.0f;
 
-      bool saved = recordPaymentTransactionByBillRef(currentBill.refNumber, currentBill.total, paymentAmount, changeAmount);
+      bool saved = recordPaymentTransactionByBillRef(currentBill.refNumber, currentBill.balanceDue, paymentAmount, changeAmount);
       if (saved) {
         Serial.println(F("Payment transaction saved successfully"));
       } else {

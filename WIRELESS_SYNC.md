@@ -21,6 +21,8 @@ The pairing code is for the DMBC application; it is not a Wi-Fi network password
 - The device exposes `GET /sync/hello` and `POST /sync/command`, both requiring `X-DMBC-Token`. It accepts one hotspot station at a time.
 - Existing command handlers write protocol responses through `syncOutput()`. USB is the default; wireless requests temporarily select a buffered HTTP response writer. Exports stream through a 1 KB buffer and use smaller JSON chunks to limit Wi-Fi heap use.
 - Complete chunk counts and JSON are checked before importing. Bills and payment transactions are marked synced on the device only after successful website import. Failed or interrupted exports remain available for retry.
+- Office payment and void transactions flow website → matching master. Each chunk stores the web transaction ID on the device, updates the bill's paid amount, balance, and status, then ACKs; DMBC marks the office transaction synced only after that ACK. Repeated syncs are idempotent.
+- Device readings, bills, and payments flow device → website through the review and approval step. Catalog and customer changes flow website → device based on their web sync status.
 - Device restart, SD formatting, and arbitrary debug commands require USB. Wireless supports the normal sync workflow, inspection, and date normalization.
 
 ## Validation

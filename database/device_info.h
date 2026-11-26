@@ -209,6 +209,7 @@ static void exportDeviceInfoForSync(Print& output = Serial) {
   output.print(F("INFO|firmware_version|"));
   output.println(FIRMWARE_VERSION_VALUE);
   output.println(F("INFO|verified_sync_ack|1"));
+  output.println(F("INFO|office_payment_bill_amounts|1"));
 
   output.print(F("INFO|device_id|"));
   output.println(g_deviceId);

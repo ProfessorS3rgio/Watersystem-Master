@@ -37,6 +37,10 @@ public:
     key(name); char number[24];
     snprintf(number, sizeof(number), "%lld", static_cast<long long>(value)); output.print(number);
   }
+  void optionalInteger(const char* name, sqlite3_stmt* statement, int column) {
+    if (sqlite3_column_type(statement, column) == SQLITE_NULL) { key(name); output.print("null"); return; }
+    integer(name, sqlite3_column_int64(statement, column));
+  }
   void number(const char* name, double value) {
     key(name);
     if (!isfinite(value)) { output.print("null"); return; }

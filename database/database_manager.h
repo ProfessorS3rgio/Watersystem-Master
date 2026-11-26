@@ -64,6 +64,11 @@ void createAllTables() {
   // Bills table
   const char *sql_bills = "CREATE TABLE IF NOT EXISTS bills (bill_id INTEGER PRIMARY KEY, reference_number TEXT UNIQUE, customer_id INTEGER, reading_id INTEGER, device_uid TEXT, bill_date TEXT, rate_per_m3 REAL, charges REAL, penalty REAL, total_due REAL, status TEXT DEFAULT 'Pending', created_at TEXT, updated_at TEXT, synced INTEGER DEFAULT 0, last_sync TEXT, customer_account_number TEXT, FOREIGN KEY(customer_id) REFERENCES customers(customer_id), FOREIGN KEY(reading_id) REFERENCES readings(reading_id));";
   sqlite3_exec(db, sql_bills, NULL, NULL, NULL);
+  // Keep web payment balances beside the existing bills table. Adding columns
+  // to the device's legacy SQLite tables can overflow its limited SQL parser.
+  const char *sql_bill_payment_balances = "CREATE TABLE IF NOT EXISTS bill_payment_balances (bill_id INTEGER PRIMARY KEY, amount_paid REAL NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0, FOREIGN KEY(bill_id) REFERENCES bills(bill_id));";
+  sqlite3_exec(db, sql_bill_payment_balances, NULL, NULL, NULL);
+  sqlite3_exec(db, "INSERT OR IGNORE INTO bill_payment_balances (bill_id, amount_paid, balance_due) SELECT bill_id, CASE WHEN LOWER(status) = 'paid' THEN total_due ELSE 0 END, CASE WHEN LOWER(status) = 'paid' THEN 0 ELSE total_due END FROM bills;", NULL, NULL, NULL);
   // Add device_uid column if not exists
   // Create index on customer_account_number for faster lookups
   const char *sql_index_bills_account = "CREATE INDEX IF NOT EXISTS idx_bills_account ON bills(customer_account_number);";
@@ -81,6 +86,9 @@ void createAllTables() {
   // Bill transactions table
   const char *sql_bill_transactions = "CREATE TABLE IF NOT EXISTS bill_transactions (bill_transaction_id INTEGER PRIMARY KEY, bill_id INTEGER, bill_reference_number TEXT, type TEXT, source TEXT, amount REAL, cash_received REAL, change REAL, transaction_date TEXT, payment_method TEXT, processed_by_device_uid TEXT, notes TEXT, created_at TEXT, updated_at TEXT, synced INTEGER DEFAULT 0, last_sync TEXT, FOREIGN KEY(bill_id) REFERENCES bills(bill_id), FOREIGN KEY(bill_reference_number) REFERENCES bills(reference_number));";
   sqlite3_exec(db, sql_bill_transactions, NULL, NULL, NULL);
+  // Preserve website transaction IDs in a compact side table for retry safety.
+  const char *sql_web_payment_sync = "CREATE TABLE IF NOT EXISTS web_payment_sync (web_transaction_id INTEGER PRIMARY KEY, bill_transaction_id INTEGER NOT NULL, bill_reference_number TEXT NOT NULL, type TEXT NOT NULL, amount REAL NOT NULL);";
+  sqlite3_exec(db, sql_web_payment_sync, NULL, NULL, NULL);
 
   // Device info table
   const char *sql_device_info = "CREATE TABLE IF NOT EXISTS device_info (brgy_id INTEGER, device_mac TEXT UNIQUE, device_uid TEXT, firmware_version TEXT, device_name TEXT, collector TEXT, print_count INTEGER DEFAULT 0, customer_count INTEGER DEFAULT 0, last_sync TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT);";

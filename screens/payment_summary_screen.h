@@ -50,6 +50,14 @@ void displayPaymentSummary() {
   Serial.println(currentBill.usage);
   Serial.print(F("Total: P"));
   Serial.println(currentBill.total, 2);
+  Serial.print(F("Bill reference: "));
+  Serial.println(currentBill.refNumber);
+  Serial.print(F("Penalty: P"));
+  Serial.println(currentBill.penalty, 2);
+  Serial.print(F("Status: "));
+  Serial.println(currentBill.status);
+  Serial.print(F("Remaining balance: P"));
+  Serial.println(currentBill.balanceDue, 2);
 
   // Welcome-screen style fonts + simple borders
   tft.fillRect(0, 0, 320, 5, TFT_BLUE);
@@ -127,39 +135,46 @@ void displayPaymentSummary() {
   tft.setTextColor(COLOR_TEXT);
   tft.println(formatBillingPeriod(currentBill.billDate, currentBill.readingDateTime, now));
 
-  // Optional discount line
-  int afterRowsY = y + lineH;
+  const int adjustmentsY = 178;
+  if (currentBill.penalty > 0.0f) {
+    tft.setTextColor(COLOR_LABEL);
+    tft.setCursor(leftX, adjustmentsY);
+    tft.print(F("Penalty: P"));
+    tft.setTextColor(COLOR_TEXT);
+    tft.print(currentBill.penalty, 2);
+  }
   if (currentBill.deductions > 0.0f) {
     tft.setTextColor(COLOR_LABEL);
-    tft.setCursor(leftX, afterRowsY);
+    tft.setCursor(currentBill.penalty > 0.0f ? 160 : leftX, adjustmentsY);
     tft.print(F("Discount: P"));
     tft.setTextColor(COLOR_TEXT);
     tft.println(currentBill.deductions, 2);
-    afterRowsY += lineH;
   }
 
   // Overall due (large + centered)
-  tft.drawLine(0, afterRowsY, 320, afterRowsY, COLOR_LINE);
+  tft.drawLine(0, 185, 320, 185, COLOR_LINE);
 
   // Smaller "Overall Due" block to fit better on 2.8" screen
   tft.setFreeFont(&FreeSans9pt7b);
   tft.setTextColor(COLOR_HEADER);
-  tft.setCursor(10, afterRowsY + 22);
+  tft.setCursor(leftX, 206);
   if (currentBill.status.equalsIgnoreCase("paid")) {
     tft.println(F("Amount Paid:"));
+  } else if (currentBill.amountPaid > 0.0f) {
+    tft.println(F("Balance Due:"));
   } else {
     tft.println(F("Overall Due:"));
   }
 
   tft.setFreeFont(&FreeSansBold9pt7b);
   tft.setTextColor(COLOR_AMOUNT);
-  tft.setCursor(10, afterRowsY + 45);
+  tft.setCursor(rightX, 206);
   tft.print(F("P"));
-  tft.println(currentBill.total, 2);
+  tft.println(currentBill.status.equalsIgnoreCase("paid") ? currentBill.amountPaid : currentBill.balanceDue, 2);
 
   tft.setFreeFont(&FreeSans9pt7b);
   tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(70, 220);
+  tft.setCursor(45, 228);
   if (currentBill.status.equalsIgnoreCase("paid")) {
     tft.println(F("Press D to Print   C to Cancel"));
   } else {

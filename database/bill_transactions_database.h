@@ -74,6 +74,12 @@ static bool markBillPaidById(int billId) {
 
   rc = sqlite3_step(stmt);
   sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) return false;
+  sqlite3_stmt* balance = nullptr;
+  if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO bill_payment_balances (bill_id, amount_paid, balance_due) SELECT bill_id, total_due, 0 FROM bills WHERE bill_id = ?;", -1, &balance, nullptr) != SQLITE_OK) return false;
+  sqlite3_bind_int(balance, 1, billId);
+  rc = sqlite3_step(balance);
+  sqlite3_finalize(balance);
   return rc == SQLITE_DONE;
 }
 
@@ -93,6 +99,12 @@ static bool markBillPendingById(int billId) {
 
   rc = sqlite3_step(stmt);
   sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) return false;
+  sqlite3_stmt* balance = nullptr;
+  if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO bill_payment_balances (bill_id, amount_paid, balance_due) SELECT bill_id, 0, total_due FROM bills WHERE bill_id = ?;", -1, &balance, nullptr) != SQLITE_OK) return false;
+  sqlite3_bind_int(balance, 1, billId);
+  rc = sqlite3_step(balance);
+  sqlite3_finalize(balance);
   return rc == SQLITE_DONE;
 }
 

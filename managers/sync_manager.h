@@ -21,6 +21,7 @@
 #include "sync/reading_query.h"
 #include "sync/bill_sync.h"
 #include "sync/bill_transaction_sync.h"
+#include "sync/web_payment_sync.h"
 #include "sync/deduction_sync.h"
 #include "sync/barangay_sync.h"
 #include "sync/customer_type_sync.h"
@@ -137,6 +138,11 @@ bool handleSyncCommands(String raw) {
   if (raw.startsWith("UPSERT_BILLS_JSON_CHUNK|")) {
     raw.remove(0, String("UPSERT_BILLS_JSON_CHUNK|").length());
     return handleUpsertBillsJsonChunk(raw);
+  }
+
+  if (raw.startsWith("UPSERT_WEB_PAYMENTS_JSON_CHUNK|")) {
+    raw.remove(0, String("UPSERT_WEB_PAYMENTS_JSON_CHUNK|").length());
+    return handleUpsertWebPaymentsJsonChunk(raw);
   }
 
   if (raw == "RELOAD_SD") {
