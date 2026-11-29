@@ -144,7 +144,7 @@ static uint32_t getLastSyncEpoch() {
 static uint32_t countPendingReadings() {
   if (!db) return 0;
 
-  const char *sql = "SELECT COUNT(*) FROM readings WHERE updated_at = created_at;";
+  const char *sql = "SELECT COUNT(*) FROM readings WHERE updated_at = created_at AND synced IS NOT -1;";
   sqlite3_stmt *stmt;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
   if (rc != SQLITE_OK) return 0;

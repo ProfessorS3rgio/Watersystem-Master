@@ -439,7 +439,7 @@ float calculateDeductions(float baseAmount, unsigned long deductionId) {
 
 // ===== GET LAST READING ID FOR CUSTOMER =====
 int getLastReadingIdForCustomer(int customerId) {
-  String query = "SELECT reading_id FROM readings WHERE customer_id = " + String(customerId) + " ORDER BY reading_id DESC LIMIT 1;";
+  String query = "SELECT reading_id FROM readings WHERE customer_id = " + String(customerId) + " AND synced IS NOT -1 ORDER BY reading_id DESC LIMIT 1;";
   sqlite3_stmt *stmt;
   int rc = sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, NULL);
   if (rc != SQLITE_OK) {
@@ -509,7 +509,7 @@ bool getLatestReadingForCustomer(int customerId,
     "SELECT r.previous_reading, r.current_reading, r.usage_m3, r.created_at, "
     "COALESCE(b.status, '') FROM readings r "
     "LEFT JOIN bills b ON b.reading_id = r.reading_id "
-    "WHERE r.customer_id = ? ORDER BY r.reading_id DESC LIMIT 1;";
+    "WHERE r.customer_id = ? AND r.synced IS NOT -1 ORDER BY r.reading_id DESC LIMIT 1;";
   sqlite3_stmt* stmt = nullptr;
   if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
   sqlite3_bind_int(stmt, 1, customerId);
@@ -527,59 +527,118 @@ bool getLatestReadingForCustomer(int customerId,
   return found;
 }
 
-bool voidLatestReadingForCustomer(int customerId) {
-  if (!db) return false;
+enum class VoidReadingResult { Voided, NoReading, ProtectedPayment, DatabaseError };
 
-  sqlite3_stmt* selectStmt = nullptr;
-  const char* selectSql =
-    "SELECT r.reading_id, r.previous_reading, COALESCE(b.bill_id, 0), "
-    "COALESCE(b.status, '') FROM readings r "
-    "LEFT JOIN bills b ON b.reading_id = r.reading_id "
-    "WHERE r.customer_id = ? ORDER BY r.reading_id DESC LIMIT 1;";
-  if (sqlite3_prepare_v2(db, selectSql, -1, &selectStmt, nullptr) != SQLITE_OK) return false;
-  sqlite3_bind_int(selectStmt, 1, customerId);
-
-  int readingId = 0;
-  unsigned long previousReading = 0;
-  int billId = 0;
-  String billStatus;
-  if (sqlite3_step(selectStmt) == SQLITE_ROW) {
-    readingId = sqlite3_column_int(selectStmt, 0);
-    previousReading = sqlite3_column_int64(selectStmt, 1);
-    billId = sqlite3_column_int(selectStmt, 2);
-    billStatus = reinterpret_cast<const char*>(sqlite3_column_text(selectStmt, 3));
+static int runVoidReadingStatement(const char* operation, const char* sql, int id) {
+  sqlite3_stmt* statement = nullptr;
+  const char* phase = "prepare";
+  int rc = sqlite3_prepare_v2(db, sql, -1, &statement, nullptr);
+  if (rc == SQLITE_OK) {
+    phase = "bind";
+    rc = sqlite3_bind_int(statement, 1, id);
   }
-  sqlite3_finalize(selectStmt);
+  if (rc == SQLITE_OK) {
+    phase = "step";
+    rc = sqlite3_step(statement);
+  }
+  if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+    Serial.printf("Void reading %s failed (%s, %d, free heap %u): %s\n",
+                  operation, phase, rc, (unsigned)ESP.getFreeHeap(), sqlite3_errmsg(db));
+  }
+  sqlite3_finalize(statement);
+  return rc;
+}
 
-  if (readingId == 0 || billStatus.equalsIgnoreCase("paid")) return false;
-  if (sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) return false;
+static VoidReadingResult removeUnpaidLatestReading(int customerId) {
+  sqlite3_stmt* statement = nullptr;
+  const char* latestSql = "SELECT reading_id, previous_reading FROM readings WHERE customer_id = ? AND synced IS NOT -1 ORDER BY reading_id DESC LIMIT 1;";
+  int rc = sqlite3_prepare_v2(db, latestSql, -1, &statement, nullptr);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_int(statement, 1, customerId);
+  if (rc == SQLITE_OK) rc = sqlite3_step(statement);
+  if (rc != SQLITE_ROW) {
+    if (rc != SQLITE_DONE) Serial.printf("Void reading lookup failed: %s\n", sqlite3_errmsg(db));
+    sqlite3_finalize(statement);
+    return rc == SQLITE_DONE ? VoidReadingResult::NoReading : VoidReadingResult::DatabaseError;
+  }
+  const int readingId = sqlite3_column_int(statement, 0);
+  const unsigned long previousReading = sqlite3_column_int64(statement, 1);
+  sqlite3_finalize(statement);
 
-  bool success = true;
-  char sql[192];
-  if (billId > 0) {
-    snprintf(sql, sizeof(sql), "DELETE FROM bill_transactions WHERE bill_id = %d;", billId);
-    success = sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
-    if (success) {
-      snprintf(sql, sizeof(sql), "DELETE FROM bills WHERE bill_id = %d;", billId);
-      success = sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+  // Process one linked bill at a time. Simple statements keep SQLite's peak
+  // memory lower than joins and DELETE with a nested SELECT on the ESP32.
+  for (;;) {
+    statement = nullptr;
+    rc = sqlite3_prepare_v2(db, "SELECT bill_id, status FROM bills WHERE reading_id = ? LIMIT 1;", -1, &statement, nullptr);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_int(statement, 1, readingId);
+    if (rc == SQLITE_OK) rc = sqlite3_step(statement);
+    if (rc != SQLITE_ROW) {
+      if (rc != SQLITE_DONE) Serial.printf("Void reading linked bill lookup failed (%d): %s\n", rc, sqlite3_errmsg(db));
+      sqlite3_finalize(statement);
+      if (rc == SQLITE_DONE) break;
+      return VoidReadingResult::DatabaseError;
+    }
+    const int billId = sqlite3_column_int(statement, 0);
+    const String status = reinterpret_cast<const char*>(sqlite3_column_text(statement, 1));
+    sqlite3_finalize(statement);
+    if (status.equalsIgnoreCase("Paid") || status.equalsIgnoreCase("Partially Paid")) {
+      return VoidReadingResult::ProtectedPayment;
+    }
+
+    rc = runVoidReadingStatement("payment balance check",
+      "SELECT 1 FROM bill_payment_balances WHERE bill_id = ? AND amount_paid > 0;", billId);
+    if (rc == SQLITE_ROW) return VoidReadingResult::ProtectedPayment;
+    if (rc != SQLITE_DONE) return VoidReadingResult::DatabaseError;
+
+    rc = runVoidReadingStatement("payment history check",
+      "SELECT 1 FROM bill_transactions WHERE bill_id = ? LIMIT 1;", billId);
+    if (rc == SQLITE_ROW) return VoidReadingResult::ProtectedPayment;
+    if (rc != SQLITE_DONE) return VoidReadingResult::DatabaseError;
+
+    if (runVoidReadingStatement("balance removal",
+        "DELETE FROM bill_payment_balances WHERE bill_id = ?;", billId) != SQLITE_DONE ||
+        runVoidReadingStatement("bill removal",
+        "DELETE FROM bills WHERE bill_id = ?;", billId) != SQLITE_DONE ||
+        sqlite3_changes(db) != 1) {
+      return VoidReadingResult::DatabaseError;
     }
   }
-  if (success) {
-    snprintf(sql, sizeof(sql), "DELETE FROM readings WHERE reading_id = %d;", readingId);
-    success = sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
-  }
-  if (success) {
-    snprintf(sql, sizeof(sql), "UPDATE customers SET previous_reading = %lu, updated_at = '%s' WHERE customer_id = %d;",
-             previousReading, getCurrentDateTimeString().c_str(), customerId);
-    success = sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+
+  // Reserve synced = -1 for voided readings. An in-place update avoids
+  // rebuilding the account index during the delete on the device's SD card.
+  if (runVoidReadingStatement("reading void marker",
+      "UPDATE readings SET synced = -1 WHERE reading_id = ?;", readingId) != SQLITE_DONE) {
+    return VoidReadingResult::DatabaseError;
   }
 
-  if (success) {
-    success = sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK;
-  } else {
-    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+  const String now = getCurrentDateTimeString();
+  statement = nullptr;
+  rc = sqlite3_prepare_v2(db, "UPDATE customers SET previous_reading = ?, updated_at = ? WHERE customer_id = ?;", -1, &statement, nullptr);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_int64(statement, 1, previousReading);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_text(statement, 2, now.c_str(), -1, SQLITE_TRANSIENT);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_int(statement, 3, customerId);
+  if (rc == SQLITE_OK) rc = sqlite3_step(statement);
+  const bool updated = rc == SQLITE_DONE && sqlite3_changes(db) == 1;
+  if (!updated) Serial.printf("Void reading customer update failed: %s\n", sqlite3_errmsg(db));
+  sqlite3_finalize(statement);
+  return updated ? VoidReadingResult::Voided : VoidReadingResult::DatabaseError;
+}
+
+VoidReadingResult voidLatestReadingForCustomer(int customerId) {
+  if (!db) return VoidReadingResult::DatabaseError;
+  sqlite3_db_release_memory(db);
+  if (sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    Serial.printf("Void reading transaction failed: %s\n", sqlite3_errmsg(db));
+    return VoidReadingResult::DatabaseError;
   }
-  return success;
+
+  VoidReadingResult result = removeUnpaidLatestReading(customerId);
+  if (result == VoidReadingResult::Voided) {
+    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK) return result;
+    Serial.printf("Void reading commit failed: %s\n", sqlite3_errmsg(db));
+    result = VoidReadingResult::DatabaseError;
+  }
+  sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+  return result;
 }
 
 // ===== CHECK IF CUSTOMER HAS READING THIS MONTH =====
@@ -591,7 +650,7 @@ bool hasReadingThisMonth(int customerId) {
   char ym[8];
   sprintf(ym, "%04d-%02d", year, month);
   String query = "SELECT COUNT(*) FROM readings WHERE customer_id = " + String(customerId)
-    + " AND " + currentReadingCycleFilter(String(ym)) + ";";
+    + " AND synced IS NOT -1 AND " + currentReadingCycleFilter(String(ym)) + ";";
   sqlite3_stmt *stmt;
   int rc = sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, NULL);
   if (rc != SQLITE_OK) {
@@ -643,7 +702,7 @@ bool hasPendingBillForCustomerPrevMonth(int customerId) {
 // ===== UPDATE EXISTING READING =====
 void updateExistingReading(int readingId, unsigned long currentReading, unsigned long usage) {
   String nowStr = getCurrentDateTimeString();
-  String query = "UPDATE readings SET current_reading = " + String(currentReading) + ", usage_m3 = " + String(usage) + ", synced = 0, last_sync = NULL, updated_at = '" + nowStr + "' WHERE reading_id = " + String(readingId) + ";";
+  String query = "UPDATE readings SET current_reading = " + String(currentReading) + ", usage_m3 = " + String(usage) + ", synced = 0, last_sync = NULL, updated_at = '" + nowStr + "' WHERE reading_id = " + String(readingId) + " AND synced IS NOT -1;";
   sqlite3_exec(db, query.c_str(), NULL, NULL, NULL);
 }
 
@@ -656,7 +715,7 @@ int getExistingReadingIdThisMonth(int customerId) {
   char ym[8];
   sprintf(ym, "%04d-%02d", year, month);
   String query = "SELECT reading_id FROM readings WHERE customer_id = " + String(customerId)
-    + " AND " + currentReadingCycleFilter(String(ym))
+    + " AND synced IS NOT -1 AND " + currentReadingCycleFilter(String(ym))
     + " ORDER BY reading_id DESC LIMIT 1;";
   sqlite3_stmt *stmt;
   int rc = sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, NULL);
@@ -682,7 +741,7 @@ bool getExistingReadingDataThisMonth(int customerId, unsigned long& prevReading,
   char ym[8];
   sprintf(ym, "%04d-%02d", year, month);
   String query = "SELECT previous_reading, current_reading, usage_m3 FROM readings WHERE customer_id = " + String(customerId)
-    + " AND " + currentReadingCycleFilter(String(ym))
+    + " AND synced IS NOT -1 AND " + currentReadingCycleFilter(String(ym))
     + " ORDER BY reading_id DESC LIMIT 1;";
   sqlite3_stmt *stmt;
   int rc = sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, NULL);

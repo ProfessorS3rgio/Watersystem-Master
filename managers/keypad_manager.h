@@ -344,15 +344,17 @@ void handleKeypadInput(char key) {
   }
   else if (currentState == STATE_VOID_READING) {
     if (key == 'D') {
-      if (currentCustomer != nullptr
-          && voidLatestReadingForCustomer(currentCustomer->customer_id)) {
+      const VoidReadingResult result = currentCustomer
+        ? voidLatestReadingForCustomer(currentCustomer->customer_id)
+        : VoidReadingResult::NoReading;
+      if (result == VoidReadingResult::Voided) {
         tft.fillScreen(COLOR_BG);
         tft.setTextColor(TFT_GREEN);
         tft.setCursor(35, 80);
         tft.println(F("Reading voided"));
         tft.setTextColor(COLOR_TEXT);
         tft.setCursor(25, 110);
-        tft.println(F("Latest reading removed"));
+        tft.println(F("Previous meter restored"));
         delay(1500);
       } else {
         tft.fillScreen(COLOR_BG);
@@ -361,7 +363,17 @@ void handleKeypadInput(char key) {
         tft.println(F("Cannot void reading"));
         tft.setTextColor(COLOR_LABEL);
         tft.setCursor(25, 110);
-        tft.println(F("Paid bills are protected"));
+        switch (result) {
+          case VoidReadingResult::ProtectedPayment:
+            tft.println(F("Bill has payment history"));
+            break;
+          case VoidReadingResult::NoReading:
+            tft.println(F("No reading found"));
+            break;
+          default:
+            tft.println(F("Database error. Check log."));
+            break;
+        }
         delay(1800);
       }
       resetWorkflow();

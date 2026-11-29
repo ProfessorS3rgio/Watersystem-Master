@@ -15,7 +15,7 @@ bool handleExportReadings(bool includeSynced = false) {
   int total = 0;
   {
     SyncExportStatement count;
-    const char* sql = includeSynced ? "SELECT COUNT(*) FROM readings;" : "SELECT COUNT(*) FROM readings WHERE synced = 0 AND last_sync IS NULL;";
+    const char* sql = includeSynced ? "SELECT COUNT(*) FROM readings WHERE synced IS NOT -1;" : "SELECT COUNT(*) FROM readings WHERE synced = 0 AND last_sync IS NULL;";
     if (sqlite3_prepare_v2(db, sql, -1, &count.value, nullptr) != SQLITE_OK || sqlite3_step(count.value) != SQLITE_ROW) {
       syncOutput().println(F("ERR|READINGS_COUNT_FAILED")); return false;
     }
@@ -27,7 +27,7 @@ bool handleExportReadings(bool includeSynced = false) {
   if (total) {
     SyncExportStatement statement;
     const char* sql = includeSynced
-      ? "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, synced, last_sync, customer_account_number, CAST(strftime('%s', created_at) AS INTEGER), created_at FROM readings ORDER BY reading_id;"
+      ? "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, synced, last_sync, customer_account_number, CAST(strftime('%s', created_at) AS INTEGER), created_at FROM readings WHERE synced IS NOT -1 ORDER BY reading_id;"
       : readingsPendingExportSql;
     if (sqlite3_prepare_v2(db, sql, -1, &statement.value, nullptr) != SQLITE_OK) { syncOutput().println(F("ERR|READINGS_QUERY_FAILED")); return false; }
     for (int chunk = 0; chunk < chunks; ++chunk) {

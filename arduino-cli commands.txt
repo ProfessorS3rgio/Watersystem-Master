@@ -12,7 +12,7 @@ arduino-cli compile --upload -p COM3 --fqbn esp32:esp32:esp32 .
 arduino-cli compile --upload -p COM15 --fqbn esp32:esp32:esp32 .
 
 
-arduino-cli compile --upload -p COM7 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+arduino-cli compile --upload -p COM3 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
 arduino-cli compile --upload -p COM8 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
 arduino-cli compile --upload -p COM16 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
 

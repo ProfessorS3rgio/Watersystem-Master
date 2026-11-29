@@ -8,6 +8,32 @@
 extern TFT_eSPI tft;
 extern Customer* currentCustomer;
 
+static String fitVoidReadingText(const String& text, int maxWidth) {
+  if (maxWidth <= 0) return String("");
+  if (tft.textWidth(text) <= maxWidth) return text;
+
+  const String ellipsis("...");
+  String fitted = text;
+  while (fitted.length() > 0 && tft.textWidth(fitted + ellipsis) > maxWidth) {
+    fitted.remove(fitted.length() - 1);
+  }
+  return tft.textWidth(ellipsis) <= maxWidth ? fitted + ellipsis : String("");
+}
+
+static void printVoidReadingField(const String& label, const String& value,
+                                  int x, int y, int maxWidth,
+                                  uint16_t valueColor) {
+  tft.setCursor(x, y);
+  tft.setTextColor(COLOR_LABEL);
+  tft.print(label);
+
+  const int valueWidth = maxWidth - tft.textWidth(label);
+  if (valueWidth <= 0) return;
+
+  tft.setTextColor(valueColor);
+  tft.print(fitVoidReadingText(value, valueWidth));
+}
+
 void displayVoidReadingScreen() {
   tft.fillScreen(COLOR_BG);
 
@@ -41,38 +67,35 @@ void displayVoidReadingScreen() {
   tft.println(F("VOID READING"));
   tft.drawLine(0, 35, 320, 35, COLOR_LINE);
 
-  tft.setFreeFont(&FreeSans9pt7b);
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(10, 60);
-  tft.print(F("Account: "));
-  tft.setTextColor(COLOR_TEXT);
-  tft.println(currentCustomer->account_no);
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(10, 83);
-  tft.print(F("Name: "));
-  tft.setTextColor(COLOR_TEXT);
-  tft.println(currentCustomer->customer_name);
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(10, 112);
-  tft.print(F("Previous: "));
-  tft.setTextColor(COLOR_AMOUNT);
-  tft.println(previousReading);
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(10, 135);
-  tft.print(F("Latest: "));
-  tft.setTextColor(COLOR_AMOUNT);
-  tft.println(currentReadingValue);
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(10, 158);
-  tft.print(F("Usage: "));
-  tft.setTextColor(COLOR_AMOUNT);
-  tft.print(usage);
-  tft.println(F(" m3"));
+  const int leftX = 10;
+  const int rightX = 170;
+  const int columnWidth = 140;
 
-  tft.setTextColor(billStatus == "Paid" ? TFT_RED : COLOR_LABEL);
-  tft.setCursor(10, 181);
-  tft.print(F("Bill: "));
-  tft.println(billStatus.length() > 0 ? billStatus : F("None"));
+  tft.setFreeFont(&FreeSans9pt7b);
+  printVoidReadingField(String(F("Account: ")),
+                        String(currentCustomer->account_no),
+                        leftX, 60, columnWidth, COLOR_TEXT);
+  printVoidReadingField(String(F("Bill: ")),
+                        billStatus.length() > 0 ? billStatus : String(F("None")),
+                        rightX, 60, columnWidth,
+                        billStatus == "Paid" ? TFT_RED : COLOR_TEXT);
+
+  printVoidReadingField(String(F("Name: ")),
+                        String(currentCustomer->customer_name),
+                        leftX, 86, 300, COLOR_TEXT);
+
+  printVoidReadingField(String(F("Previous: ")), String(previousReading),
+                        leftX, 116, columnWidth, COLOR_AMOUNT);
+  printVoidReadingField(String(F("Latest: ")), String(currentReadingValue),
+                        rightX, 116, columnWidth, COLOR_AMOUNT);
+
+  printVoidReadingField(String(F("Usage: ")), String(usage) + String(F(" m3")),
+                        leftX, 146, columnWidth, COLOR_AMOUNT);
+  const String recordedDate = createdAt.length() >= 10
+                                 ? createdAt.substring(0, 10)
+                                 : String(F("Unknown"));
+  printVoidReadingField(String(F("Date: ")), recordedDate,
+                        rightX, 146, columnWidth, COLOR_TEXT);
 
   tft.setTextColor(COLOR_LABEL);
   tft.setCursor(45, 220);

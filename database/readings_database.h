@@ -54,7 +54,7 @@ static int loadReadingCallback(void *data, int argc, char **argv, char **azColNa
 
 void loadReadingsFromDB() {
   readings.clear();
-  const char *sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, created_at, updated_at, synced, last_sync, customer_account_number FROM readings ORDER BY reading_id;";
+  const char *sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, created_at, updated_at, synced, last_sync, customer_account_number FROM readings WHERE synced IS NOT -1 ORDER BY reading_id;";
   sqlite3_exec(db, sql, loadReadingCallback, NULL, NULL);
 }
 
@@ -79,7 +79,7 @@ bool hasReadingForCustomerInYearMonth(int customer_id, int year, int month) {
 
   char sql[256];
   sprintf(sql,
-          "SELECT COUNT(*) FROM readings WHERE customer_id = %d "
+          "SELECT COUNT(*) FROM readings WHERE customer_id = %d AND synced IS NOT -1 "
           "AND strftime('%%Y', datetime(reading_at, 'unixepoch')) = '%04d' "
           "AND strftime('%%m', datetime(reading_at, 'unixepoch')) = '%02d';",
           customer_id, year, month);
@@ -261,7 +261,7 @@ bool normalizeAllReadingAndBillDatesToDate(const char *ymd, const char *selected
 
   sqlite3_stmt *selectReadings = nullptr;
   sqlite3_stmt *updateReadings = nullptr;
-  const char *selReadingsSql = "SELECT reading_id, reading_at, created_at, updated_at FROM readings;";
+  const char *selReadingsSql = "SELECT reading_id, reading_at, created_at, updated_at FROM readings WHERE synced IS NOT -1;";
   const char *updReadingsSql =
     "UPDATE readings SET reading_at = ?, created_at = ?, updated_at = ?, synced = 0, last_sync = NULL WHERE reading_id = ?;";
 
@@ -417,7 +417,7 @@ bool normalizeReadingAndLinkedBillDatesByIds(const char *ymd, const char *readin
   auto rollback = []() { sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr); };
 
   sqlite3_stmt *findReading = nullptr, *updateReading = nullptr, *findBills = nullptr, *updateBill = nullptr;
-  const char *findReadingSql = "SELECT reading_at, created_at, updated_at FROM readings WHERE reading_id = ?;";
+  const char *findReadingSql = "SELECT reading_at, created_at, updated_at FROM readings WHERE reading_id = ? AND synced IS NOT -1;";
   const char *updateReadingSql = "UPDATE readings SET reading_at = ?, created_at = ?, updated_at = ?, synced = 0, last_sync = NULL WHERE reading_id = ?;";
   const char *findBillsSql = "SELECT bill_id, created_at, updated_at FROM bills WHERE reading_id = ?;";
   const char *updateBillSql = "UPDATE bills SET bill_date = ?, created_at = ?, updated_at = ?, synced = 0, last_sync = NULL WHERE bill_id = ?;";
@@ -534,7 +534,7 @@ bool recordReadingForCustomerIndex(int customerIndex, unsigned long currentReadi
 bool markAllReadingsSynced() {
   String nowStr = getCurrentDateTimeString();
   char sql[128];
-  sprintf(sql, "UPDATE readings SET synced = 1, last_sync = '%s', updated_at = '%s';", nowStr.c_str(), nowStr.c_str());
+  sprintf(sql, "UPDATE readings SET synced = 1, last_sync = '%s', updated_at = '%s' WHERE synced IS NOT -1;", nowStr.c_str(), nowStr.c_str());
   int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
   return rc == SQLITE_OK;
 }

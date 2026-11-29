@@ -20,6 +20,32 @@ bool getBillForCustomer(String accountNo);
 bool isSDCardReady();
 void deselectTftSelectSd();
 
+static String fitVoidPaymentText(const String& text, int maxWidth) {
+  if (maxWidth <= 0) return String("");
+  if (tft.textWidth(text) <= maxWidth) return text;
+
+  const String ellipsis("...");
+  String fitted = text;
+  while (fitted.length() > 0 && tft.textWidth(fitted + ellipsis) > maxWidth) {
+    fitted.remove(fitted.length() - 1);
+  }
+  return tft.textWidth(ellipsis) <= maxWidth ? fitted + ellipsis : String("");
+}
+
+static void printVoidPaymentField(
+    const String& label, const String& value, int x, int y, int maxWidth,
+    uint16_t labelColor, uint16_t valueColor) {
+  tft.setCursor(x, y);
+  tft.setTextColor(labelColor);
+  tft.print(label);
+
+  const int valueWidth = maxWidth - tft.textWidth(label);
+  if (valueWidth <= 0) return;
+
+  tft.setTextColor(valueColor);
+  tft.print(fitVoidPaymentText(value, valueWidth));
+}
+
 void displayVoidPaymentScreen() {
   tft.fillScreen(COLOR_BG);
   
@@ -67,80 +93,57 @@ void displayVoidPaymentScreen() {
   // Compact layout (2.8" 320x240)
   const int leftX = 10;
   const int rightX = 180;
+  const int leftColumnWidth = rightX - leftX - 10;
+  const int rightColumnWidth = 320 - rightX - 10;
   const int lineH = 24;
   int y = 60;
 
   tft.setFreeFont(&FreeSans9pt7b);
 
   // Line 1: Account + Amount Received
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(leftX, y);
-  tft.print(F("Account: "));
-  tft.setTextColor(COLOR_TEXT);
-  tft.print(currentBill.accountNo);
-
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(rightX, y);
-  tft.print(F("Received: P"));
-  tft.setTextColor(COLOR_AMOUNT);
-  tft.print(currentTransaction.cash_received, 2);
+  printVoidPaymentField(String(F("Account: ")), currentBill.accountNo,
+                        leftX, y, leftColumnWidth, COLOR_LABEL, COLOR_TEXT);
+  printVoidPaymentField(String(F("Received: P")),
+                        String(currentTransaction.cash_received, 2),
+                        rightX, y, rightColumnWidth, COLOR_LABEL, COLOR_AMOUNT);
 
   // Line 2: Name + Change
   y += lineH;
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(leftX, y);
-  tft.print(F("Name: "));
-  tft.setTextColor(COLOR_TEXT);
-  tft.println(currentBill.customerName);
-
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(rightX, y);
-  tft.print(F("Change: P"));
-  tft.setTextColor(COLOR_AMOUNT);
-  tft.print(currentTransaction.change, 2);
+  printVoidPaymentField(String(F("Name: ")), currentBill.customerName,
+                        leftX, y, leftColumnWidth, COLOR_LABEL, COLOR_TEXT);
+  printVoidPaymentField(String(F("Change: P")),
+                        String(currentTransaction.change, 2),
+                        rightX, y, rightColumnWidth, COLOR_LABEL, COLOR_AMOUNT);
 
   // Line 3: Type + Date
   y += lineH;
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(leftX, y);
-  tft.print(F("Type: "));
-  tft.setTextColor(COLOR_TEXT);
   String typeDisplay = currentBill.customerType;
   typeDisplay.toLowerCase();
   if (typeDisplay == "communal faucet") {
-    tft.print(F("Communal"));
-  } else {
-    tft.print(currentBill.customerType);
+    typeDisplay = "Communal";
   }
+  printVoidPaymentField(String(F("Type: ")), typeDisplay,
+                        leftX, y, leftColumnWidth, COLOR_LABEL, COLOR_TEXT);
 
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(rightX, y);
-  tft.print(F("Date: "));
-  tft.setTextColor(COLOR_TEXT);
   // Parse transaction_date, assume YYYY-MM-DD HH:MM:SS
   String dateStr = currentTransaction.transaction_date;
+  String displayDate;
   if (dateStr.length() >= 10) {
-    tft.print(dateStr.substring(5,7)); // MM
-    tft.print("/");
-    tft.print(dateStr.substring(8,10)); // DD
-    tft.print("/");
-    tft.print(dateStr.substring(2,4)); // YY
+    displayDate = dateStr.substring(5, 7) + "/" +
+                  dateStr.substring(8, 10) + "/" +
+                  dateStr.substring(2, 4);
   }
+  printVoidPaymentField(String(F("Date: ")), displayDate,
+                        rightX, y, rightColumnWidth, COLOR_LABEL, COLOR_TEXT);
 
   y += lineH;
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(leftX, y);
-  tft.print(F("Billing Period: "));
-  tft.setTextColor(COLOR_TEXT);
-  tft.println(formatBillingPeriod(currentBill.billDate, currentBill.readingDateTime, now));
-
-  tft.setTextColor(COLOR_LABEL);
-  tft.setCursor(rightX, y);
-  tft.print(F("Usage: "));
-  tft.setTextColor(COLOR_AMOUNT);
-  tft.print(currentBill.usage);
-  tft.setTextColor(COLOR_LABEL);
-  tft.print(F("m3"));
+  printVoidPaymentField(
+      String(F("Billing Period: ")),
+      formatBillingPeriod(currentBill.billDate, currentBill.readingDateTime, now),
+      leftX, y + lineH, 320 - leftX - 10, COLOR_LABEL, COLOR_TEXT);
+  printVoidPaymentField(String(F("Usage: ")),
+                        String(currentBill.usage) + "m3",
+                        rightX, y, rightColumnWidth, COLOR_LABEL, COLOR_AMOUNT);
 
   tft.setFreeFont(&FreeSans9pt7b);
   tft.setTextColor(COLOR_LABEL);

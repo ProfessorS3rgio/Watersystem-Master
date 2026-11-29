@@ -10,7 +10,7 @@ bool handleQueryReadingsForAccount(const String& accountNo) {
   int total = 0;
   {
     SyncExportStatement count;
-    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM readings WHERE customer_account_number = ?;", -1, &count.value, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM readings WHERE customer_account_number = ? AND synced IS NOT -1;", -1, &count.value, nullptr) != SQLITE_OK) {
       syncOutput().println(F("ERR|READING_QUERY_FAILED")); return false;
     }
     sqlite3_bind_text(count.value, 1, accountNo.c_str(), -1, SQLITE_TRANSIENT);
@@ -21,7 +21,7 @@ bool handleQueryReadingsForAccount(const String& accountNo) {
   syncOutput().print(F("BEGIN_READINGS_QUERY_JSON|")); syncOutput().println(total);
   if (total) {
     SyncExportStatement statement;
-    const char* sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, synced, last_sync, customer_account_number, CAST(strftime('%s', created_at) AS INTEGER), created_at FROM readings WHERE customer_account_number = ? ORDER BY reading_id;";
+    const char* sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, synced, last_sync, customer_account_number, CAST(strftime('%s', created_at) AS INTEGER), created_at FROM readings WHERE customer_account_number = ? AND synced IS NOT -1 ORDER BY reading_id;";
     if (sqlite3_prepare_v2(db, sql, -1, &statement.value, nullptr) != SQLITE_OK) { syncOutput().println(F("ERR|READING_QUERY_FAILED")); return false; }
     sqlite3_bind_text(statement.value, 1, accountNo.c_str(), -1, SQLITE_TRANSIENT);
     for (int chunk = 0; chunk < total; ++chunk) {

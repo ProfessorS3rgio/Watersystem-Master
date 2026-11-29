@@ -220,7 +220,7 @@ void printReadingsList() {
   Serial.println(F("===== READINGS DATABASE ====="));
   Serial.println(F("ID | CustID | DeviceUID | Prev | Curr | Usage | Reading At | Created | Updated | Synced | Last Sync | Account"));
   Serial.println(F("---|--------|-----------|------|------|-------|-----------|---------|--------|--------|----------|--------"));
-  const char *sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, created_at, updated_at, synced, last_sync, customer_account_number FROM readings LIMIT 100;";
+  const char *sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, created_at, updated_at, synced, last_sync, customer_account_number FROM readings WHERE synced IS NOT -1 LIMIT 100;";
   sqlite3_exec(db, sql, printReadingCallback, NULL, NULL);
   Serial.println(F("=================================================================================="));
 }
@@ -230,7 +230,7 @@ void printReadingsListFull() {
   Serial.println(F("===== READINGS DATABASE ====="));
   Serial.println(F("ID | CustID | DeviceUID | Prev | Curr | Usage | Reading At | Created | Updated | Synced | Last Sync | Account"));
   Serial.println(F("---|--------|-----------|------|------|-------|-----------|---------|--------|--------|----------|--------"));
-  const char *sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, created_at, updated_at, synced, last_sync, customer_account_number FROM readings;";
+  const char *sql = "SELECT reading_id, customer_id, device_uid, previous_reading, current_reading, usage_m3, reading_at, created_at, updated_at, synced, last_sync, customer_account_number FROM readings WHERE synced IS NOT -1;";
   sqlite3_exec(db, sql, printReadingCallback, NULL, NULL);
   Serial.println(F("=================================================================================="));
 }
