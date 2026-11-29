@@ -48,6 +48,7 @@ static void printVoidPaymentField(
 
 void displayVoidPaymentScreen() {
   tft.fillScreen(COLOR_BG);
+  currentTransaction.bill_transaction_id = 0;
   
   Customer* cust = currentCustomer;
   if (cust == nullptr) return;
@@ -60,6 +61,19 @@ void displayVoidPaymentScreen() {
     tft.setTextSize(1);
     tft.setCursor(20, 50);
     tft.println(F("No outstanding bill found!"));
+    tft.setCursor(20, 70);
+    tft.println(F("Cannot void payment."));
+    return;
+  }
+
+  const bool billHasPayment = currentBill.amountPaid > 0.0f ||
+      currentBill.status.equalsIgnoreCase("Paid") ||
+      currentBill.status.equalsIgnoreCase("Partially Paid");
+  if (!billHasPayment) {
+    tft.setTextColor(TFT_RED);
+    tft.setCursor(20, 50);
+    tft.println(F("No active payment found"));
+    tft.setTextColor(COLOR_LABEL);
     tft.setCursor(20, 70);
     tft.println(F("Cannot void payment."));
     return;

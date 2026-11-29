@@ -321,7 +321,7 @@ bool recordPaymentTransactionByBillRef(const String& billRef, float amountDue, f
 
 // Get latest transaction for a bill (for voiding)
 bool getLatestTransactionForBill(String billRef, BillTransaction& transaction) {
-  const char* sql = "SELECT bill_transaction_id, bill_id, bill_reference_number, type, source, amount, cash_received, change, transaction_date, payment_method, processed_by_device_uid, notes, created_at, updated_at, synced, last_sync FROM bill_transactions WHERE bill_reference_number = ? ORDER BY created_at DESC LIMIT 1;";
+  const char* sql = "SELECT bill_transaction_id, bill_id, bill_reference_number, type, source, amount, cash_received, change, transaction_date, payment_method, processed_by_device_uid, notes, created_at, updated_at, synced, last_sync FROM bill_transactions WHERE bill_reference_number = ? ORDER BY created_at DESC, bill_transaction_id DESC LIMIT 1;";
   sqlite3_stmt* stmt;
   int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
   if (rc != SQLITE_OK) {
@@ -350,7 +350,9 @@ bool getLatestTransactionForBill(String billRef, BillTransaction& transaction) {
     transaction.updated_at = (const char*)sqlite3_column_text(stmt, 13);
     transaction.synced = sqlite3_column_int(stmt, 14);
     transaction.last_sync = (const char*)sqlite3_column_text(stmt, 15);
-    found = true;
+    // Only the newest event is eligible. If it is already a void, do not
+    // fall back to an older payment transaction.
+    found = String(transaction.type).equalsIgnoreCase("payment");
   }
   sqlite3_finalize(stmt);
   return found;
@@ -513,41 +515,80 @@ bool updateTransactionType(int transactionId, const String& newType) {
 
 // Function to void a payment transaction
 bool voidPaymentTransaction(int transactionId) {
-  // First, get the bill_id for this transaction
-  const char* sql = "SELECT bill_id FROM bill_transactions WHERE bill_transaction_id = ?;";
-  sqlite3_stmt* stmt;
-  int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
-  if (rc != SQLITE_OK) {
-    Serial.print(F("Failed to prepare get bill_id for void: "));
-    Serial.println(sqlite3_errmsg(db));
+  if (!db || transactionId <= 0) return false;
+  if (sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    Serial.printf("Void payment transaction begin failed: %s\n", sqlite3_errmsg(db));
     return false;
   }
 
-  sqlite3_bind_int(stmt, 1, transactionId);
   int billId = 0;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
+  String billRef;
+  sqlite3_stmt* stmt = nullptr;
+  int rc = sqlite3_prepare_v2(db,
+      "SELECT bill_id, bill_reference_number FROM bill_transactions "
+      "WHERE bill_transaction_id = ? AND LOWER(type) = 'payment' LIMIT 1;",
+      -1, &stmt, nullptr);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 1, transactionId);
+  if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
     billId = sqlite3_column_int(stmt, 0);
+    const char* reference = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+    if (reference) billRef = reference;
+  } else if (rc != SQLITE_DONE) {
+    Serial.printf("Void payment lookup failed (%d): %s\n", rc, sqlite3_errmsg(db));
   }
   sqlite3_finalize(stmt);
 
-  if (billId == 0) {
-    Serial.println(F("No bill_id found for transaction"));
+  if (rc != SQLITE_ROW || billId <= 0 || billRef.length() == 0) {
+    if (rc == SQLITE_DONE) Serial.println(F("Payment is missing or already voided"));
+    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
     return false;
   }
 
-  // Update transaction type to void
-  bool typeUpdated = updateTransactionType(transactionId, "void");
-  if (!typeUpdated) {
+  // Use the same simple lookup and ordering as the review screen. Keeping
+  // these statements separate also reduces SQLite query memory on the ESP32.
+  stmt = nullptr;
+  rc = sqlite3_prepare_v2(db,
+      "SELECT bill_transaction_id FROM bill_transactions WHERE bill_reference_number = ? "
+      "ORDER BY created_at DESC, bill_transaction_id DESC LIMIT 1;",
+      -1, &stmt, nullptr);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, billRef.c_str(), -1, SQLITE_TRANSIENT);
+  if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+  const bool isLatest = rc == SQLITE_ROW && sqlite3_column_int(stmt, 0) == transactionId;
+  if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
+    Serial.printf("Void payment latest lookup failed (%d): %s\n", rc, sqlite3_errmsg(db));
+  }
+  sqlite3_finalize(stmt);
+  if (!isLatest) {
+    Serial.println(F("Cannot void payment: transaction is not the latest"));
+    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
     return false;
   }
 
-  // Mark bill as unpaid
-  bool billUpdated = markBillPendingById(billId);
-  if (!billUpdated) {
-    Serial.println(F("Warning: Failed to mark bill as unpaid"));
-    // Still return true since transaction was voided
+  const char* updateSql =
+      "UPDATE bill_transactions SET type = 'void', synced = 0, last_sync = NULL, updated_at = ? "
+      "WHERE bill_transaction_id = ? AND LOWER(type) = 'payment';";
+  stmt = nullptr;
+  rc = sqlite3_prepare_v2(db, updateSql, -1, &stmt, nullptr);
+  if (rc == SQLITE_OK) {
+    const String now = getCurrentDateTimeString();
+    sqlite3_bind_text(stmt, 1, now.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 2, transactionId);
+    rc = sqlite3_step(stmt);
+  }
+  const bool transactionUpdated = rc == SQLITE_DONE && sqlite3_changes(db) == 1;
+  sqlite3_finalize(stmt);
+  if (!transactionUpdated || !markBillPendingById(billId)) {
+    Serial.printf("Void payment update failed: %s\n", sqlite3_errmsg(db));
+    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    return false;
   }
 
+  if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    Serial.printf("Void payment commit failed: %s\n", sqlite3_errmsg(db));
+    sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    return false;
+  }
   return true;
 }
 

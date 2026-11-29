@@ -590,11 +590,17 @@ static VoidReadingResult removeUnpaidLatestReading(int customerId) {
     if (rc != SQLITE_DONE) return VoidReadingResult::DatabaseError;
 
     rc = runVoidReadingStatement("payment history check",
-      "SELECT 1 FROM bill_transactions WHERE bill_id = ? LIMIT 1;", billId);
+      "SELECT 1 FROM bill_transactions WHERE bill_id = ? "
+      "GROUP BY bill_id HAVING SUM(CASE WHEN LOWER(type) = 'payment' THEN amount "
+      "WHEN LOWER(type) = 'void' THEN -amount ELSE 0 END) > 0 LIMIT 1;", billId);
     if (rc == SQLITE_ROW) return VoidReadingResult::ProtectedPayment;
     if (rc != SQLITE_DONE) return VoidReadingResult::DatabaseError;
 
-    if (runVoidReadingStatement("balance removal",
+    // A voided reading removes its bill, so discard that bill's now-inactive
+    // payment/void ledger rows first to satisfy the bill transaction foreign keys.
+    if (runVoidReadingStatement("transaction removal",
+        "DELETE FROM bill_transactions WHERE bill_id = ?;", billId) != SQLITE_DONE ||
+        runVoidReadingStatement("balance removal",
         "DELETE FROM bill_payment_balances WHERE bill_id = ?;", billId) != SQLITE_DONE ||
         runVoidReadingStatement("bill removal",
         "DELETE FROM bills WHERE bill_id = ?;", billId) != SQLITE_DONE ||

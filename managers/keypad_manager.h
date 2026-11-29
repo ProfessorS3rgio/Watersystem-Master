@@ -889,6 +889,10 @@ void handleKeypadInput(char key) {
   else if (currentState == STATE_VOID_DISPLAY_TRANSACTION) {
     // Displaying transaction details for void
     if (key == 'D') {  // Void payment
+      if (currentTransaction.bill_transaction_id <= 0) {
+        resetWorkflow();
+        return;
+      }
       bool voided = voidPaymentTransaction(currentTransaction.bill_transaction_id);
       if (voided) {
         tft.fillScreen(COLOR_BG);
