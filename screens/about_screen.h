@@ -26,7 +26,7 @@ void displayAboutScreen() {
   tft.setFreeFont(&FreeSans9pt7b);
   tft.setTextColor(COLOR_LABEL);
   tft.setCursor(105, 88);
-  tft.println(F("Water Billing v1.0"));
+  tft.println(F("Water Billing v1.1"));
 
   tft.drawLine(55, 102, 265, 102, COLOR_LINE);
 

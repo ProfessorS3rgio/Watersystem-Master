@@ -17,14 +17,20 @@ void displayPrinterSelectScreen() {
 
   tft.setFreeFont(&FreeSans9pt7b);
   tft.setTextColor(COLOR_TEXT);
-  tft.setCursor(20, 65);
-  tft.println(F("1 - Dona Josefa"));
-  tft.setCursor(20, 95);
-  tft.println(F("2 - Makilas"));
-  tft.setCursor(20, 125);
-  tft.println(F("3 - Buluan (Default)"));
-  tft.setCursor(20, 155);
-  tft.println(F("4 - Caparan"));
+  for (size_t i = 0; i < DEVICE_PROFILE_OPTION_COUNT; ++i) {
+    const DeviceProfileOption& option = DEVICE_PROFILE_OPTIONS[i];
+    tft.setCursor(20, 65 + (i * 30));
+    tft.print(option.id);
+    tft.print(F(" - "));
+    tft.print(option.barangay);
+    if (option.id == g_deviceId) {
+      tft.print(F(" (Default)"));
+    }
+    if (g_printerMac == option.slaveMac) {
+      tft.print(F(" (Selected)"));
+    }
+    tft.println();
+  }
 
   tft.drawLine(0, 180, 320, 180, COLOR_LINE);
   tft.setTextColor(COLOR_LABEL);
